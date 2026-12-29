@@ -27,7 +27,7 @@ A production-grade multi-agent AI system that researches any topic using a
 | LLM | [Groq API](https://groq.com) (default `GROQ_MODEL=openai/gpt-oss-20b`) |
 | Backend | [FastAPI](https://fastapi.tiangolo.com) |
 | Search | Tavily, Wikipedia, ArXiv, DuckDuckGo |
-| Memory | JSON Store (upgradeable to MongoDB) |
+| Memory | Browser IndexedDB and server JSON store |
 | Deploy | [Render.com](https://render.com) |
 | Frontend | Vanilla HTML/CSS/JS |
 
@@ -158,3 +158,10 @@ docker compose up --build
 - [Render](https://render.com) — Simple cloud deployment
 
 ---
+
+
+### Sessions and stats
+
+The Sessions panel keeps completed answers and accepted questions in IndexedDB on this browser and origin. Reopen a session to see the full conversation. Sessions sort by latest activity and display the creation time in your local time zone. Export chats before clearing site data or switching browsers. Importing the same backup twice skips existing messages.
+
+Sessions and Messages count this browser's saved history. Server cache and Cache hits describe active research entries on the running server. The API's /stats session and message totals cover all server conversations. Server JSON files can reset on ephemeral hosting. The server memory endpoints are unauthenticated, so avoid sending sensitive data to a public instance.

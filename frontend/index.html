@@ -759,6 +759,9 @@ textarea::placeholder { color: var(--muted2); }
   border-radius: 20px;
 }
 </style>
+<link rel="stylesheet" href="/static/answers.css">
+<script src="/static/vendor/markdown-it.min.js"></script>
+<script src="/static/history.js"></script>
 </head>
 <body>
 <div class="app">
@@ -774,6 +777,7 @@ textarea::placeholder { color: var(--muted2); }
       </div>
     </div>
     <div class="topbar-right">
+      <button class="nav-btn sessions-toggle" onclick="document.querySelector('.sidebar').classList.toggle('open')">Sessions</button>
       <button class="nav-btn" onclick="clearCache()">Clear Cache</button>
       <button class="nav-btn" onclick="window.open('/docs','_blank')">API Docs</button>
       <button class="nav-btn" onclick="loadStats()">↻ Stats</button>
@@ -792,12 +796,17 @@ textarea::placeholder { color: var(--muted2); }
         </button>
       </div>
 
-      <div class="sidebar-section" style="flex:1; overflow:hidden; display:flex; flex-direction:column;">
-        <div class="sidebar-label">Sessions</div>
+      <div class="sidebar-section session-panel" style="flex:1; overflow:hidden; display:flex; flex-direction:column;">
+        <div class="sidebar-label">Sessions · This browser</div>
         <div class="sessions-list" id="sessionsList">
           <div style="font-size:12px; color:var(--muted2); text-align:center; padding:20px 10px;">
             No sessions yet
           </div>
+        </div>
+        <div class="history-actions">
+          <button class="nav-btn" onclick="document.getElementById('backup').click()">Import</button>
+          <button class="nav-btn" onclick="exportChats()">Export</button>
+          <input type="file" id="backup" accept=".json" hidden onchange="importChats(this)">
         </div>
       </div>
 
@@ -814,11 +823,11 @@ textarea::placeholder { color: var(--muted2); }
           </div>
           <div class="stat-card">
             <div class="stat-value" id="statCache">—</div>
-            <div class="stat-label">Cached</div>
+            <div class="stat-label" title="Active research entries on this server">Server cache</div>
           </div>
           <div class="stat-card">
             <div class="stat-value" id="statHits">—</div>
-            <div class="stat-label">Hits</div>
+            <div class="stat-label" title="Hits on active server cache entries">Cache hits</div>
           </div>
         </div>
       </div>
@@ -872,7 +881,7 @@ textarea::placeholder { color: var(--muted2); }
   </div>
 </div>
 
-<!-- Replace the entire <script>...</script> block in frontend/index.html -->
+
 <script>
 // ── State ─────────────────────────────────────────────────────
 const API  = '';
@@ -885,9 +894,7 @@ let currentStream   = null;   // AbortController for active stream
 
 // ── Init ──────────────────────────────────────────────────────
 async function init() {
-  await checkHealth();
-  await loadSessions();
-  await loadStats();
+  await Promise.all([checkHealth(), loadStats()]);
 }
 
 // ── Health Check ──────────────────────────────────────────────
@@ -910,47 +917,15 @@ async function checkHealth() {
 
 // ── Session Management ────────────────────────────────────────
 function newSession() {
+  if (isLoading) return showToast('Wait until the current answer finishes.');
+  threadId = null;
+  document.querySelector('.sidebar').classList.remove('open');
   currentSession = null;
   document.getElementById('emptyState').style.display = 'flex';
   document.getElementById('messages').style.display   = 'none';
   document.getElementById('messages').innerHTML       = '';
   document.getElementById('sessionInfo').textContent  = 'New session';
   renderSessions();
-}
-
-async function loadSessions() {
-  try {
-    const r = await fetch(`${BASE}/memory/sessions?limit=30`);
-    const d = await r.json();
-    allSessions = d.sessions || [];
-    renderSessions();
-  } catch { allSessions = []; }
-}
-
-function renderSessions() {
-  const el = document.getElementById('sessionsList');
-  if (!allSessions.length) {
-    el.innerHTML = '<div style="font-size:12px;color:var(--muted2);text-align:center;padding:20px 10px;">No sessions yet</div>';
-    return;
-  }
-  el.innerHTML = allSessions.map(s => `
-    <div class="session-item ${s.session_id === currentSession ? 'active' : ''}"
-         onclick="switchSession('${s.session_id}')">
-      <div class="session-item-title">${escHtml(s.topic || s.first_query || 'Session')}</div>
-      <div class="session-item-meta">${s.message_count || 0} msgs · ${formatTime(s.created_at)}</div>
-    </div>
-  `).join('');
-}
-
-async function switchSession(sid) {
-  currentSession = sid;
-  renderSessions();
-  try {
-    const r    = await fetch(`${BASE}/memory/session/${sid}?last_n=30`);
-    const d    = await r.json();
-    renderHistory(d.history || []);
-    document.getElementById('sessionInfo').textContent = `Session: ${sid.slice(0,8)}...`;
-  } catch { showToast('Failed to load session history'); }
 }
 
 function renderHistory(history) {
@@ -968,13 +943,13 @@ function renderHistory(history) {
       const meta = msg.metadata || {};
       addAgentBubble({
         final_answer:     msg.content,
-        score:            meta.score || 0,
+        score:            meta.score,
         grade:            meta.grade || 'unknown',
         passed:           meta.passed || false,
         retry_count:      meta.retry_count || 0,
         from_cache:       meta.from_cache || false,
         steps:            [],
-        total_duration_s: 0,
+        total_duration_s: meta.total_duration_s ?? meta.total_duration,
       }, false);
     }
     i++;
@@ -984,18 +959,18 @@ function renderHistory(history) {
 
 // ── Stats ─────────────────────────────────────────────────────
 async function loadStats() {
+  await loadSessions();
+  const cache = document.getElementById('statCache');
+  const hits = document.getElementById('statHits');
   try {
-    const [sr, cr] = await Promise.all([
-      fetch(`${BASE}/stats`),
-      fetch(`${BASE}/memory/cache/stats`),
-    ]);
-    const stats = await sr.json();
-    const cache = await cr.json();
-    document.getElementById('statSessions').textContent = stats.total_sessions ?? '—';
-    document.getElementById('statMessages').textContent = stats.total_messages ?? '—';
-    document.getElementById('statCache').textContent    = cache.cache?.active_entries ?? '—';
-    document.getElementById('statHits').textContent     = cache.cache?.total_cache_hits ?? '—';
-  } catch {}
+    const response = await fetch(BASE + '/stats', {cache: 'no-store'});
+    if (!response.ok) throw Error();
+    const stats = await response.json();
+    cache.textContent = stats.cache_entries ?? '—';
+    hits.textContent = stats.cache_hits ?? '—';
+  } catch {
+    cache.textContent = hits.textContent = '—';
+  }
 }
 
 async function clearCache() {
@@ -1023,6 +998,9 @@ async function sendQuery() {
   }
 
   setLoading(true);
+  let finished = false;
+  let turn;
+  const started = new Date().toISOString();
   input.value = '';
   autoResize(input);
 
@@ -1085,11 +1063,22 @@ async function sendQuery() {
         const line = part.trim();
         if (!line.startsWith('data: ')) continue;
 
-        try {
-          const event = JSON.parse(line.slice(6));  // Remove "data: "
-          handleStreamEvent(event, msgId);
-        } catch (e) {
-          console.warn('Failed to parse SSE event:', line);
+        const event = JSON.parse(line.slice(6));
+        handleStreamEvent(event, msgId);
+        if (event.type === 'pipeline_start') {
+          threadId ??= event.session_id;
+          turn = {thread: threadId, serverId: event.session_id, id: threadId + ':' + event.run_id};
+          const timestamp = event.timestamp || started;
+          await saveMessages([{...turn, id: turn.id + ':0', role: 'user', content: query, timestamp}]);
+          const session = allSessions.find(s => s.id === threadId);
+          document.getElementById('sessionInfo').textContent = 'Created ' + formatTime(session?.created || timestamp);
+        } else if (event.type === 'done' && turn) {
+          finished = true;
+          await saveMessages([{...turn, id: turn.id + ':1', role: 'assistant',
+            content: _streamState.answerText, timestamp: event.timestamp || new Date().toISOString(),
+            metadata: event}]);
+        } else if (event.type === 'error') {
+          finished = true;
         }
       }
 
@@ -1097,6 +1086,7 @@ async function sendQuery() {
       msgEl.scrollTop = msgEl.scrollHeight;
     }
 
+    if (!finished) throw Error('The stream ended before the answer was complete. Please retry.');
   } catch (err) {
     if (err.name === 'AbortError') {
       // User cancelled — clean up gracefully
@@ -1109,7 +1099,6 @@ async function sendQuery() {
   } finally {
     currentStream = null;
     setLoading(false);
-    await loadSessions();
     await loadStats();
     msgEl.scrollTop = msgEl.scrollHeight;
   }
@@ -1273,7 +1262,7 @@ function updateStep(msgId, event) {
       <div class="step-icon success">${icon}</div>
       <div class="step-info">
         <div class="step-name">${event.step}</div>
-        <div class="step-detail">${detail}</div>
+        <div class="step-detail">${escHtml(detail)}</div>
         <div class="step-bar">
           <div class="step-bar-fill" style="width:${barW}%"></div>
         </div>
@@ -1285,8 +1274,8 @@ function updateStep(msgId, event) {
 
 function showAnswerContainer(msgId, event) {
   const score      = event.score || 0;
-  const badgeClass = score >= 6 ? 'pass' : score >= 4 ? 'mid' : 'fail';
-  const badgeText  = `${score >= 6 ? '✓' : '✗'} ${score.toFixed(1)}/10`;
+  const badgeClass = event.passed ? 'pass' : score >= 4 ? 'mid' : 'fail';
+  const badgeText  = `${event.passed ? '✓' : '✗'} ${score.toFixed(1)}/10`;
 
   // Show score badge in pipeline header
   const badgeEl = document.getElementById(`${msgId}-score-badge`);
@@ -1363,7 +1352,6 @@ function finalizeDone(msgId, event) {
     const chips = [];
     if (event.from_cache)     chips.push(`<span class="cache-badge">⚡ cached</span>`);
     if (event.total_duration_s) chips.push(`<span class="meta-chip">⏱ ${event.total_duration_s.toFixed(1)}s</span>`);
-    if (event.token_count)    chips.push(`<span class="meta-chip">✦ ${event.token_count} tokens</span>`);
     if (event.run_id)         chips.push(`<span class="meta-chip">🆔 ${event.run_id}</span>`);
     metaEl.innerHTML     = chips.join('');
     metaEl.style.display = chips.length ? 'flex' : 'none';
@@ -1407,58 +1395,17 @@ function addAgentBubble(d, scroll = true) {
   const div    = document.createElement('div');
   div.className = 'msg-agent';
 
-  const score      = d.score || 0;
-  const scoreClass = score >= 7 ? 'high' : score >= 5 ? 'medium' : 'low';
-  const scorePct   = Math.round((score / 10) * 100);
-  const badgeClass = score >= 6 ? 'pass' : score >= 4 ? 'mid' : 'fail';
-  const badgeText  = `${score >= 6 ? '✓' : '✗'} ${score.toFixed(1)}/10`;
-
-  const hasSteps = (d.steps || []).length > 0;
-  const stepsHtml = (d.steps || []).map(s => {
-    const icons = { planner:'📋', researcher:'🔍', critic:'🧐' };
-    const icon  = icons[s.step] || '⚙️';
-    const meta  = s.metadata || {};
-    let detail  = '';
-    if (s.step === 'planner')    detail = `${meta.sub_task_count||0} tasks · ${meta.complexity||'?'}`;
-    if (s.step === 'researcher') detail = `${meta.finding_count||0} findings`;
-    if (s.step === 'critic')     detail = `score ${meta.score||0}/10`;
-    const dur  = (s.duration_s||0).toFixed(1);
-    const barW = Math.min(100, Math.round(((s.duration_s||0)/15)*100));
-    return `
-      <div class="pipeline-step">
-        <div class="step-icon ${s.success?'success':'fail'}">${s.success?icon:'✗'}</div>
-        <div class="step-info">
-          <div class="step-name">${s.step}</div>
-          <div class="step-detail">${detail}</div>
-          <div class="step-bar"><div class="step-bar-fill" style="width:${barW}%"></div></div>
-        </div>
-        <div class="step-time">${dur}s</div>
-      </div>`;
-  }).join('');
-
   const badges = [];
   if (d.from_cache)      badges.push(`<span class="cache-badge">⚡ cached</span>`);
-  if (d.retry_count > 0) badges.push(`<span class="retry-badge">↺ ${d.retry_count} retr${d.retry_count>1?'ies':'y'}</span>`);
-  if (d.total_duration_s) badges.push(`<span class="meta-chip">⏱ ${d.total_duration_s.toFixed(1)}s</span>`);
+  if (Number.isFinite(d.score)) badges.push(`<span class="meta-chip">Score ${d.score.toFixed(1)}/10</span>`);
+  if (Number.isInteger(d.retry_count) && d.retry_count > 0) badges.push(`<span class="retry-badge">↺ ${d.retry_count} retr${d.retry_count>1?'ies':'y'}</span>`);
+  if (Number.isFinite(d.total_duration_s)) badges.push(`<span class="meta-chip">⏱ ${d.total_duration_s.toFixed(1)}s</span>`);
 
   div.innerHTML = `
     <div class="msg-agent-header">
       <div class="agent-avatar">🤖</div>
-      <div class="agent-name">AgentOS · ${d.grade||''}</div>
+      <div class="agent-name">AgentOS · ${escHtml(d.grade||'')}</div>
     </div>
-    ${hasSteps ? `
-    <div class="pipeline-steps">
-      <div class="pipeline-header">
-        <div class="pipeline-title">⚡ Pipeline Trace</div>
-        <div class="pipeline-meta"><span class="score-badge ${badgeClass}">${badgeText}</span></div>
-      </div>
-      <div>${stepsHtml}</div>
-      <div class="score-row">
-        <span class="score-label">Quality</span>
-        <div class="score-track"><div class="score-fill ${scoreClass}" style="width:${scorePct}%"></div></div>
-        <span class="score-num ${scoreClass}">${score.toFixed(1)}/10</span>
-      </div>
-    </div>` : ''}
     <div class="answer-bubble">${formatAnswer(d.final_answer||'')}</div>
     ${badges.length ? `<div class="answer-meta">${badges.join('')}</div>` : ''}
   `;
@@ -1471,37 +1418,27 @@ function addAgentBubble(d, scroll = true) {
 // Utilities
 // ─────────────────────────────────────────────────────────────
 
+const markdown = window.markdownit?.({html: false, breaks: true, linkify: false});
+if (markdown) {
+  // Keep the answer self-contained and prevent unsolicited image requests.
+  markdown.disable('image');
+  markdown.validateLink = url => /^https?:\/\//i.test(url);
+  markdown.renderer.rules.link_open = (tokens, i, options, env, renderer) => {
+    tokens[i].attrSet('target', '_blank');
+    tokens[i].attrSet('rel', 'noopener noreferrer');
+    return renderer.renderToken(tokens, i, options);
+  };
+}
+
 function formatAnswer(text) {
-  if (!text) return '<em style="color:var(--muted)">No response</em>';
-  let html = escHtml(text);
-  html = html.replace(/```(\w+)?\n?([\s\S]*?)```/g, (_,l,c) => `<pre><code>${c.trim()}</code></pre>`);
-  html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
-  html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/^### (.+)$/gm, '<strong style="font-size:15px;display:block;margin:10px 0 4px">$1</strong>');
-  html = html.replace(/^## (.+)$/gm,  '<strong style="font-size:16px;display:block;margin:12px 0 4px">$1</strong>');
-  html = html.replace(/^# (.+)$/gm,   '<strong style="font-size:17px;display:block;margin:12px 0 4px">$1</strong>');
-  html = html.replace(/^[•\-\*] (.+)$/gm, '<div style="padding:2px 0 2px 16px;position:relative"><span style="position:absolute;left:4px;color:var(--accent)">›</span>$1</div>');
-  html = html.replace(/\n\n/g, '<br><br>');
-  html = html.replace(/\n/g,   '<br>');
-  return html;
+  if (!text) return '<em>No response</em>';
+  return markdown ? markdown.render(text) : escHtml(text).replace(/\n/g, '<br>');
 }
 
 function escHtml(s) {
   return String(s)
     .replace(/&/g,'&amp;').replace(/</g,'&lt;')
     .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-}
-
-function formatTime(iso) {
-  if (!iso) return '';
-  try {
-    const d = new Date(iso), now = new Date();
-    const diff = now - d;
-    if (diff < 60000)    return 'just now';
-    if (diff < 3600000)  return `${Math.floor(diff/60000)}m ago`;
-    if (diff < 86400000) return `${Math.floor(diff/3600000)}h ago`;
-    return d.toLocaleDateString();
-  } catch { return ''; }
 }
 
 function handleKey(e) {
@@ -1520,7 +1457,7 @@ function setLoading(v) {
   isLoading = v;
   const btn = document.getElementById('sendBtn');
   const inp = document.getElementById('queryInput');
-  btn.disabled = v;
+  btn.disabled = false;
   inp.disabled = v;
   btn.textContent = v ? '◼' : '➤';
   btn.title = v ? 'Click to stop' : 'Send (Enter)';
@@ -1553,6 +1490,7 @@ function showToast(msg, type = 'error') {
 init();
 setInterval(checkHealth, 30000);
 setInterval(loadStats, 60000);
+window.addEventListener('focus', () => { if (!isLoading) loadSessions(); });
 </script>
 
 <!-- Add this CSS for the streaming cursor (add inside <style>) -->

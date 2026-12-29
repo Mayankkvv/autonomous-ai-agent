@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 from loguru import logger
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
 from app.schemas.agent import (
@@ -278,7 +278,7 @@ async def list_sessions(limit: int = 20):
     summary="Get Session History",
     tags=["Memory"],
 )
-async def get_session(session_id: str, last_n: int = 20):
+async def get_session(session_id: str, last_n: int | None = Query(default=None, ge=1)):
     session = conversation_memory.get_session(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")

@@ -278,7 +278,7 @@ class LLMService:
         except Exception as e:
             logger.error(f"❌ Stream failed: {e}")
             # Yield error message so UI shows something
-            yield f"\n\n[Stream error: {str(e)}]"
+            raise
 
     def stream_simple_query(
         self,

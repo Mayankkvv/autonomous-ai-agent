@@ -3,7 +3,7 @@
 import time
 import uuid
 from typing import Any, Dict, List, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 from loguru import logger
 import asyncio
 import json as json_lib
@@ -127,7 +127,7 @@ class PipelineResult:
             "total_duration_s": self.total_duration,
             "steps":        [s.to_dict() for s in self.steps],
             "error":        self.error,
-            "timestamp":    datetime.utcnow().isoformat(),
+            "timestamp":    datetime.now(timezone.utc).isoformat(),
         }
 
 
@@ -212,7 +212,8 @@ class AgentPipeline:
 
         try:
             # ── Save user message to memory ───────────────
-            self.memory.add_message(session_id, "user", query)
+            if not self.memory.add_message(session_id, "user", query):
+                raise RuntimeError("Could not save the question.")
 
             # ── Stage 1: Plan ─────────────────────────────
             plan = self._run_planner(query, result)
@@ -232,7 +233,7 @@ class AgentPipeline:
             )
 
             # ── Save answer to memory ─────────────────────
-            self.memory.add_message(
+            if not self.memory.add_message(
                 session_id=session_id,
                 role="assistant",
                 content=final_answer,
@@ -245,7 +246,8 @@ class AgentPipeline:
                     "from_cache":   result.from_cache,
                     "total_steps":  len(result.steps),
                 },
-            )
+            ):
+                raise RuntimeError("Could not save the answer.")
 
             # ── Finalize result ───────────────────────────
             result.success      = True
@@ -324,11 +326,13 @@ class AgentPipeline:
 
         try:
             # ── Save user message to memory ───────────────
-            self.memory.add_message(session_id, "user", query)
+            if not self.memory.add_message(session_id, "user", query):
+                raise RuntimeError("Could not save the question.")
 
             # ── Event 1: Pipeline starting ─────────────────
             yield sse({
                 "type":       "pipeline_start",
+                "timestamp":  datetime.now(timezone.utc).isoformat(),
                 "run_id":     run_id,
                 "session_id": session_id,
                 "query":      query,
@@ -488,16 +492,14 @@ Write a clear, well-structured final answer. Be thorough but concise.
             stream_system = (
                 "You are an expert research assistant delivering "
                 "a final, polished answer. Write clearly and precisely. "
-                "Structure your response with clear paragraphs."
+                "Lead with the direct answer. Keep simple answers short. "
+                "For longer answers, use Markdown with descriptive ## headings, "
+                "short paragraphs, bullets for related points, numbered steps for procedures, "
+                "and tables for comparisons when useful. Use fenced code blocks with "
+                "language labels for code. Avoid HTML, filler and invented citations."
             )
 
             # ── Stream tokens from Groq ────────────────────
-            full_answer  = ""
-            token_count  = 0
-
-            # Run the synchronous generator in a thread-safe way
-            loop = asyncio.get_event_loop()
-
             def generate_tokens():
                 """Collect all tokens from the streaming LLM."""
                 return list(self.llm.stream_chat(
@@ -509,24 +511,17 @@ Write a clear, well-structured final answer. Be thorough but concise.
 
             # Get tokens (run in thread to not block event loop)
             tokens = await asyncio.to_thread(generate_tokens)
+            if not any(token.strip() for token in tokens):
+                raise ValueError("The model returned an empty response. Please retry.")
 
-            # Yield each token as an SSE event
-            for token in tokens:
-                full_answer += token
-                token_count += 1
-                yield sse({
-                    "type":    "token",
-                    "content": token,
-                })
-                # Small yield to let the event loop breathe
-                # This ensures tokens are sent immediately, not buffered
-                await asyncio.sleep(0)
-
+            # Persist the completed answer before the client can disconnect mid-delivery.
+            full_answer = "".join(tokens)
+            chunk_count = len(tokens)
             # ── Save complete answer to memory ────────────
             total_duration = round(time.time() - start_time, 2)
             from_cache     = research_output.get("from_cache", False)
 
-            self.memory.add_message(
+            if not self.memory.add_message(
                 session_id = session_id,
                 role       = "assistant",
                 content    = full_answer,
@@ -537,21 +532,27 @@ Write a clear, well-structured final answer. Be thorough but concise.
                     "passed":        passed,
                     "from_cache":    from_cache,
                     "streamed":      True,
-                    "token_count":   token_count,
+                    "chunk_count":   chunk_count,
                     "total_duration": total_duration,
                 },
-            )
+            ):
+                raise RuntimeError("Could not save the answer.")
+
+            for token in tokens:
+                yield sse({"type": "token", "content": token})
+                await asyncio.sleep(0)
 
             # ── Final done event ───────────────────────────
             yield sse({
                 "type":              "done",
+                "timestamp":         datetime.now(timezone.utc).isoformat(),
                 "run_id":            run_id,
                 "session_id":        session_id,
                 "score":             score,
                 "grade":             grade,
                 "passed":            passed,
                 "from_cache":        from_cache,
-                "token_count":       token_count,
+                "chunk_count":       chunk_count,
                 "total_duration_s":  total_duration,
             })
 
@@ -559,7 +560,7 @@ Write a clear, well-structured final answer. Be thorough but concise.
                 f"🌊 Stream DONE | "
                 f"run={run_id} | "
                 f"score={score} | "
-                f"tokens={token_count} | "
+                f"chunks={chunk_count} | "
                 f"duration={total_duration}s"
             )
 
@@ -929,7 +930,7 @@ Write a clear, well-structured final answer. Be thorough but concise.
         Useful for monitoring and dashboards.
         """
         cache_stats = self.cache.get_stats()
-        sessions    = self.memory.list_sessions(limit=1000)
+        sessions    = self.memory.list_sessions(limit=None)
 
         total_messages = sum(
             s.get("message_count", 0) for s in sessions
@@ -937,7 +938,7 @@ Write a clear, well-structured final answer. Be thorough but concise.
         return {
             "total_sessions":  len(sessions),
             "total_messages":  total_messages,
-            "cache_entries":   cache_stats.get("total_entries", 0),
+            "cache_entries":   cache_stats.get("active_entries", 0),
             "cache_hits":      cache_stats.get("total_cache_hits", 0),
         }
 

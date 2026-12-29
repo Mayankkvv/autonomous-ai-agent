@@ -135,10 +135,11 @@ class ResearchCache:
     def increment_hits(self, query: str):
         """Track how many times a cached result was used."""
         cache_key = self._make_key(query)
-        record = self.store.get(cache_key)
-        if record:
-            record["hit_count"] = record.get("hit_count", 0) + 1
-            self.store.save(cache_key, record)
+        with self.store.transaction():
+            record = self.store.get(cache_key)
+            if record:
+                record["hit_count"] = record.get("hit_count", 0) + 1
+                self.store.save(cache_key, record)
 
     def invalidate(self, query: str) -> bool:
         """Manually remove a cached result (force fresh research)."""
@@ -150,10 +151,11 @@ class ResearchCache:
 
     def get_stats(self) -> Dict[str, Any]:
         """Get cache statistics."""
-        all_records = self.store.find(limit=9999)
+        all_records = self.store.find(limit=None)
         total = len(all_records)
-        expired = sum(1 for r in all_records if self._is_expired(r))
-        total_hits = sum(r.get("hit_count", 0) for r in all_records)
+        active = [r for r in all_records if not self._is_expired(r)]
+        expired = total - len(active)
+        total_hits = sum(r.get("hit_count", 0) for r in active)
 
         return {
             "total_entries": total,
@@ -161,7 +163,7 @@ class ResearchCache:
             "expired_entries": expired,
             "total_cache_hits": total_hits,
             "most_accessed": sorted(
-                all_records,
+                active,
                 key=lambda r: r.get("hit_count", 0),
                 reverse=True,
             )[:5],
@@ -169,7 +171,7 @@ class ResearchCache:
 
     def clear_expired(self) -> int:
         """Remove all expired cache entries. Call periodically."""
-        all_records = self.store.find(limit=9999)
+        all_records = self.store.find(limit=None)
         deleted = 0
         for record in all_records:
             if self._is_expired(record):

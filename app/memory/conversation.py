@@ -2,7 +2,7 @@
 
 import uuid
 from typing import Any, Dict, List, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 from loguru import logger
 
 from app.memory.store import JSONStore
@@ -115,30 +115,31 @@ class ConversationMemory:
         Returns:
             True if saved, False if session not found
         """
-        session = self.store.get(session_id)
-        if not session:
-            logger.error(f"Session not found: {session_id}")
-            return False
+        with self.store.transaction():
+            session = self.store.get(session_id)
+            if not session:
+                logger.error(f"Session not found: {session_id}")
+                return False
 
-        # Build the message record
-        message = {
-            "role": role,
-            "content": content,
-            "timestamp": datetime.utcnow().isoformat(),
-            "message_index": session["message_count"],
-            "metadata": metadata or {},
-        }
+            # Build the message record
+            message = {
+                "role": role,
+                "content": content,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "message_index": session["message_count"],
+                "metadata": metadata or {},
+            }
 
-        # Append to message list
-        session["messages"].append(message)
-        session["message_count"] += 1
-        session["last_activity"] = datetime.utcnow().isoformat()
+            # Append to message list
+            session["messages"].append(message)
+            session["message_count"] += 1
+            session["last_activity"] = message["timestamp"]
 
-        # Update topic from first user message if not set
-        if role == "user" and session["message_count"] == 1:
-            session["topic"] = content[:100]  # First message as topic
+            # Update topic from first user message if not set
+            if role == "user" and session["message_count"] == 1:
+                session["topic"] = content[:100]  # First message as topic
 
-        self.store.save(session_id, session)
+            self.store.save(session_id, session)
         logger.debug(
             f"💬 Message added | session={session_id[:8]}... | "
             f"role={role} | len={len(content)}"
@@ -207,15 +208,18 @@ class ConversationMemory:
         session = self.store.get(session_id)
         if not session:
             return {}
+        return self._summary(session)
 
+    @staticmethod
+    def _summary(session: Dict) -> Dict:
         messages = session.get("messages", [])
         user_messages = [m for m in messages if m["role"] == "user"]
         assistant_messages = [m for m in messages if m["role"] == "assistant"]
 
         return {
-            "session_id": session_id,
+            "session_id": session["session_id"],
             "topic": session.get("topic"),
-            "message_count": session.get("message_count", 0),
+            "message_count": len(messages),
             "user_messages": len(user_messages),
             "assistant_messages": len(assistant_messages),
             "created_at": session.get("_created_at"),
@@ -224,10 +228,10 @@ class ConversationMemory:
             "first_query": user_messages[0]["content"][:100] if user_messages else None,
         }
 
-    def list_sessions(self, limit: int = 20) -> List[Dict]:
+    def list_sessions(self, limit: Optional[int] = 20) -> List[Dict]:
         """List recent sessions (newest first)."""
-        records = self.store.find(limit=limit, sort_by="_updated_at")
-        return [self.get_summary(r["session_id"]) for r in records]
+        records = self.store.find(limit=None, sort_by="_updated_at")
+        return [self._summary(r) for r in records if r.get("messages")][:limit]
 
     def delete_session(self, session_id: str) -> bool:
         """Permanently delete a session and all its messages."""

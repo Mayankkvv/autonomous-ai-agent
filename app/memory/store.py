@@ -2,9 +2,10 @@
 
 import json
 import os
+import tempfile
 import threading                       # For thread-safe file writes
 from typing import Any, Dict, List, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path               # Modern, clean file path handling
 from loguru import logger
 
@@ -40,23 +41,12 @@ class JSONStore:
         self.collection = collection
         self.file_path  = self.BASE_DIR / f"{collection}.json"
 
-        # Try to create directory — may fail on read-only filesystem
-        try:
-            self.BASE_DIR.mkdir(parents=True, exist_ok=True)
-            if not self.file_path.exists():
-                self._write({})
-        except OSError as e:
-            logger.warning(
-                f"⚠️  Cannot create memory directory: {e}. "
-                f"Running in stateless mode."
-            )
+        self.BASE_DIR.mkdir(parents=True, exist_ok=True)
+        self._lock = self._locks.setdefault(collection, threading.RLock())
 
-        # Lock setup
-        if collection not in JSONStore._locks:
-            JSONStore._locks[collection] = threading.Lock()
-        self._lock = JSONStore._locks[collection]
-
-        logger.debug(f"🗄️  Memory store ready: {collection}")
+    def transaction(self):
+        """Serialize a read-modify-write sequence within the app process."""
+        return self._lock
 
     # ─────────────────────────────────────────────────────
     # Core CRUD Operations
@@ -77,9 +67,8 @@ class JSONStore:
             store = self._read()
 
             # Add metadata automatically
-            now = datetime.utcnow().isoformat()
-            if record_id not in store:
-                data["_created_at"] = now         # Only set on first save
+            now = datetime.now(timezone.utc).isoformat()
+            data["_created_at"] = store.get(record_id, {}).get("_created_at", now)
             data["_updated_at"] = now             # Always update
             data["_id"] = record_id
 
@@ -105,7 +94,7 @@ class JSONStore:
     def find(
         self,
         filters: Optional[Dict[str, Any]] = None,
-        limit: int = 50,
+        limit: Optional[int] = 50,
         sort_by: str = "_updated_at",
         descending: bool = True,
     ) -> List[Dict[str, Any]]:
@@ -180,29 +169,29 @@ class JSONStore:
     # ─────────────────────────────────────────────────────
 
     def _read(self) -> Dict:
-        """Read JSON file — returns empty dict if file missing or unreadable."""
-        try:
-            if not self.file_path.exists():
+        """Never overwrite an unreadable or corrupt store with an empty one."""
+        with self._lock:
+            try:
+                with self.file_path.open(encoding="utf-8") as stream:
+                    return json.load(stream)
+            except FileNotFoundError:
                 return {}
-            with open(self.file_path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except (json.JSONDecodeError, OSError, FileNotFoundError):
-            return {}
-
-    # REPLACE app/memory/store.py _write method with this safer version:
 
     def _write(self, data: Dict):
-        """Write dict to JSON file — handles read-only filesystem."""
+        """Replace only after the entire file has been successfully written."""
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=self.BASE_DIR, delete=False
+        ) as stream:
+            path = Path(stream.name)
+            try:
+                json.dump(data, stream, ensure_ascii=False, default=str)
+                stream.flush()
+                os.fsync(stream.fileno())
+            except Exception:
+                stream.close()
+                path.unlink(missing_ok=True)
+                raise
         try:
-            with open(self.file_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, ensure_ascii=False, default=str)
-        except OSError as e:
-            # On Render free tier, filesystem may be read-only
-            # Log warning but don't crash — memory just won't persist
-            logger.warning(
-                f"⚠️  Cannot write memory file: {e}. "
-                f"Memory won't persist across restarts. "
-                f"Upgrade to Render paid tier for persistent disk."
-            )
-
-    
+            os.replace(path, self.file_path)
+        finally:
+            path.unlink(missing_ok=True)
