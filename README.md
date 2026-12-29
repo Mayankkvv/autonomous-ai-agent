@@ -1,167 +1,125 @@
-# 🤖 Autonomous AI Research Agent
+<p align="center">
+  <a href="https://autonomous-ai-agent-n80y.onrender.com/ui"><img src="docs/assets/agentos.svg" width="100%" alt="AgentOS — Autonomous AI Research Agent"></a>
+</p>
 
-A production-grade multi-agent AI system that researches any topic using a
-**Plan → Research → Critique** pipeline powered by Groq's ultra-fast LLM API.
+<p align="center">
+  <strong><a href="https://autonomous-ai-agent-n80y.onrender.com/ui">Try the live app</a></strong> &nbsp; · &nbsp;
+  <a href="https://autonomous-ai-agent-n80y.onrender.com/docs">Explore the API</a> &nbsp; · &nbsp;
+  <a href="#quickstart">Run locally</a> &nbsp; · &nbsp;
+  <a href="#tech-stack">Tech stack</a>
+</p>
 
-🌐 **Live Demo:** https://autonomous-ai-agent-n80y.onrender.com/ui  
-📄 **API Docs:** https://autonomous-ai-agent-n80y.onrender.com/docs
+<p align="center">
+  <a href="https://github.com/Mayankkvv/autonomous-ai-agent/commits/main"><img src="https://img.shields.io/github/last-commit/Mayankkvv/autonomous-ai-agent?style=flat-square&amp;logo=github&amp;labelColor=151F36&amp;color=4169D8" alt="Last commit"></a>
+  <a href="https://github.com/Mayankkvv/autonomous-ai-agent/stargazers"><img src="https://img.shields.io/github/stars/Mayankkvv/autonomous-ai-agent?style=flat-square&amp;logo=github&amp;labelColor=151F36&amp;color=7857BE" alt="GitHub stars"></a>
+  <a href="https://github.com/Mayankkvv/autonomous-ai-agent/forks"><img src="https://img.shields.io/github/forks/Mayankkvv/autonomous-ai-agent?style=flat-square&amp;logo=github&amp;labelColor=151F36&amp;color=11766F" alt="GitHub forks"></a>
+</p>
 
----
+AgentOS turns a question into a research plan, gathers evidence, and critiques the draft before presenting the answer. Follow each stage in the chat interface or stream the same events into your own app.
 
-## ✨ Features
+> **Try a comparison**
+>
+> Compare lithium-ion and sodium-ion batteries for grid storage. Use a table for cost, lifetime, and availability, then explain which trade-off matters most.
 
-- 🗂️ **Planner Agent** — Breaks complex questions into structured research plans
-- 🔍 **Researcher Agent** — Searches web using multiple specialized tools
-- 🧐 **Critic Agent** — Scores answers 0-10, improves them if needed
-- ⚡ **Streaming** — Words appear in real-time like ChatGPT
-- 🧠 **Memory** — Remembers past conversations per session
-- 🚀 **Research Cache** — 10x faster on repeated queries
-- 🛡️ **Production Ready** — Rate limiting, logging, error handling
+## How it works
 
----
+| Stage | What happens | What you see |
+| :--- | :--- | :--- |
+| **01 · Plan** | The [planner](app/agents/planner.py) breaks the question into smaller research tasks. | Task count and estimated complexity |
+| **02 · Research** | The [researcher](app/agents/researcher.py) checks the cache, selects tools, and combines findings. | Tools used, findings, and cache status |
+| **03 · Critique** | The [critic](app/agents/critic.py) checks the draft for gaps and suggests improvements. | A score out of 10 and a revision indicator |
 
-## 🛠️ Tech Stack
+The [pipeline](app/services/pipeline.py) sends progress and answer text as server-sent events. The [chat interface](frontend/index.html) renders Markdown headings, lists, tables, links, and code blocks. Reopen a session to read the same formatting later.
 
-| Layer | Technology |
-|---|---|
-| LLM | [Groq API](https://groq.com) (default `GROQ_MODEL=openai/gpt-oss-20b`) |
-| Backend | [FastAPI](https://fastapi.tiangolo.com) |
-| Search | Tavily, Wikipedia, ArXiv, DuckDuckGo |
-| Memory | Browser IndexedDB and server JSON store |
-| Deploy | [Render.com](https://render.com) |
-| Frontend | Vanilla HTML/CSS/JS |
+## Tech stack
 
----
+<img src="docs/assets/stack.svg" width="100%" alt="Python, FastAPI, Pydantic, Groq, Tavily, arXiv, HTML5, CSS, JavaScript, pytest, Docker and Render">
 
-## 🏗️ Architecture
-    User Query
-        ↓
-    FastAPI Backend
-        ↓
-┌─────────────────────────────────────┐
-│           Agent Pipeline            │
-│                                     │
-│  1. PlannerAgent                    │
-│     └─ Breaks query into sub-tasks  │
-│         ↓                           │
-│  2. ResearcherAgent                 │
-│     ├─ Tavily Search (web)          │
-│     ├─ Wikipedia (encyclopedic)     │
-│     ├─ ArXiv (academic papers)      │
-│     └─ LLM Knowledge (fallback)     │
-│         ↓                           │
-│  3. CriticAgent                     │
-│     ├─ Scores answer (0-10)         │
-│     ├─ Identifies gaps              │
-│     └─ Improves or retries          │
-└─────────────────────────────────────┘
-            ↓
-Streaming Response → User
+- **Inference** runs through [Groq](https://console.groq.com/) with `openai/gpt-oss-20b` as the default model.
+- **Research** uses [Tavily](https://www.tavily.com/), Wikipedia, arXiv, DuckDuckGo Instant Answers, and a model-based fallback. See the [tool registry](app/tools/registry.py).
+- **Storage** combines IndexedDB for browser history with JSON files for server conversations and cached research.
 
+## Quickstart
 
-
-### Open in Browser
-Chat UI  → http://localhost:8000/ui
-API Docs → http://localhost:8000/docs
-Health   → http://localhost:8000/api/v1/health
-
-
----
-
-## 🔧 Available Research Tools
-
-| Tool | API Key | Best For |
-|---|---|---|
-| Tavily Search | Required | Current web research |
-| Wikipedia | None needed | Definitions, history |
-| ArXiv | None needed | Academic papers, AI/ML |
-| DuckDuckGo | None needed | Fallback web search |
-| LLM Knowledge | None needed | Quick facts |
-
----
-
-## 🐳 Docker
+Use Python 3.11 or 3.12 and a [Groq API key](https://console.groq.com/keys). The frontend is served by FastAPI, so one process runs the whole app.
 
 ```bash
-# Run with Docker Compose
-docker compose up --build
-
-# Or build manually
-docker build -t autonomous-agent .
-docker run -p 8000:8000 --env-file .env autonomous-agent
+git clone https://github.com/Mayankkvv/autonomous-ai-agent.git
+cd autonomous-ai-agent
+python -m venv .venv
 ```
 
----
+Activate the environment and copy the configuration template.
 
-## 🧪 Testing
+| Shell | Activate | Create the config file |
+| :--- | :--- | :--- |
+| macOS / Linux | `source .venv/bin/activate` | `cp .env.example .env` |
+| Windows PowerShell | `.\.venv\Scripts\Activate.ps1` | `Copy-Item .env.example .env` |
+
+Set `GROQ_API_KEY` in `.env`. Optionally add `TAVILY_API_KEY` for Tavily search or change `GROQ_MODEL` to another model your Groq account can access. Keep the file out of version control.
 
 ```bash
-# Run full test suite
-python test_pipeline.py
+python -m pip install -r requirements.txt
+python main.py
+```
 
-# Test specific endpoints
-curl http://localhost:8000/api/v1/health
+Open [local chat](http://localhost:8000/ui), [interactive API docs](http://localhost:8000/docs), or the [health check](http://localhost:8000/api/v1/health).
 
-curl -X POST http://localhost:8000/api/v1/agent/run \
+<details>
+<summary><strong>Run with Docker Compose or deploy to Render</strong></summary>
+
+With Docker Compose, create the same `.env` file and run the following command from the repository root. The [Compose configuration](docker-compose.yaml) mounts `data/` and `logs/` on the host.
+
+```bash
+docker compose up --build
+```
+
+For Render, connect your fork as a Blueprint using [render.yaml](render.yaml). Supply the API keys in the Render dashboard. The service starts Uvicorn and checks `/api/v1/health`.
+
+</details>
+
+## API examples
+
+Stream a question from a terminal with the local server running. The `-N` flag disables curl's output buffering.
+
+```bash
+curl -N http://localhost:8000/api/v1/agent/stream \
   -H "Content-Type: application/json" \
-  -d '{"query": "What is machine learning?"}'
+  -d '{"query":"How does a solar cell convert light into electricity?"}'
 ```
 
----
+Watch for `pipeline_start`, `step`, `answer_start`, `token`, and `done` events. A failed run can emit `error`. To add a follow-up to the same server session, include the returned `session_id` in the next request.
 
-## 🚀 Deployment
+| Method | Route | Purpose |
+| :--- | :--- | :--- |
+| POST | `/api/v1/agent/run` | Return one JSON response with the answer and pipeline trace |
+| POST | `/api/v1/agent/stream` | Stream progress and answer text |
+| GET | `/api/v1/agent/tools` | Check which research tools are available |
+| GET | `/api/v1/agent/memory/sessions` | List recent server sessions |
+| GET | `/api/v1/agent/memory/session/{session_id}` | Read a conversation, optionally limited by `last_n` |
+| GET | `/api/v1/agent/stats` | Read server session, message, and cache totals |
 
-### Deploy to Render (Recommended)
+## Sessions and privacy
 
-1. Fork this repo
-2. Create account at [render.com](https://render.com)
-3. New Web Service → Connect your repo
-4. Set environment variables in Render dashboard
-5. Deploy — get a live URL in ~3 minutes
+**In the browser**, Sessions lists chats by latest activity and displays creation times in your local time zone. Sessions and Messages count history saved in this browser for this site. Use **Export** before clearing site data and **Import** to move chats to another browser.
 
-See [Render deployment guide](#) for detailed steps.
+**On the server**, cache counters cover active research entries and their hits. Server conversation totals include all clients. Files on ephemeral hosting can disappear during a restart or deployment.
 
-### Deploy with Docker
+> [!IMPORTANT]
+> The server memory endpoints are unauthenticated. Avoid sensitive queries on the public demo. Restrict access before hosting private conversations.
+
+## Testing and contributing
+
+Run the model and history tests locally with mocked model responses.
 
 ```bash
-docker compose up --build
+python -m pytest -q test_llm_model.py test_history.py
 ```
 
----
+For integration checks, start the local server and run `python test_pipeline.py` in a second terminal. These checks can use live API quota.
 
-## 📈 Roadmap
-
-- [ ] MongoDB integration for persistent memory
-- [ ] API key authentication
-- [ ] React frontend with better UX
-- [ ] More research tools (News API, Calculator)
-- [ ] Analytics dashboard
-- [ ] Multi-user support
+[Report an issue](https://github.com/Mayankkvv/autonomous-ai-agent/issues) or open a pull request from a feature branch. Include what changed, how you tested it, and a screenshot for visual changes.
 
 ---
 
-## 🤝 Contributing
-
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
----
-
-##  Acknowledgments
-
-- [Groq](https://groq.com) — Ultra-fast LLM inference
-- [FastAPI](https://fastapi.tiangolo.com) — Modern Python web framework
-- [Tavily](https://tavily.com) — AI-optimized search API
-- [Render](https://render.com) — Simple cloud deployment
-
----
-
-
-### Sessions and stats
-
-The Sessions panel keeps completed answers and accepted questions in IndexedDB on this browser and origin. Reopen a session to see the full conversation. Sessions sort by latest activity and display the creation time in your local time zone. Export chats before clearing site data or switching browsers. Importing the same backup twice skips existing messages.
-
-Sessions and Messages count this browser's saved history. Server cache and Cache hits describe active research entries on the running server. The API's /stats session and message totals cover all server conversations. Server JSON files can reset on ephemeral hosting. The server memory endpoints are unauthenticated, so avoid sending sensitive data to a public instance.
+<sub>Built by <a href="https://github.com/Mayankkvv">Mayankkvv</a> · Technology marks from <a href="https://simpleicons.org/">Simple Icons</a> and <a href="https://github.com/lobehub/lobe-icons">LobeHub Icons</a> (<a href="docs/assets/LobeHub-LICENSE.txt">MIT license</a>). All trademarks belong to their respective owners.</sub>
