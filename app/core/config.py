@@ -1,5 +1,6 @@
 # app/core/config.py
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 from functools import lru_cache
 from typing import List, Optional
@@ -17,6 +18,9 @@ class Environment(str, Enum):
     PRODUCTION  = "production"
 
 
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
+
+
 class Settings(BaseSettings):
     """
     All application settings — loaded from environment / .env file.
@@ -31,7 +35,16 @@ class Settings(BaseSettings):
 
     # ── Groq LLM ──────────────────────────────────────────
     GROQ_API_KEY:    str                    # Required — no default
-    GROQ_MODEL:      str = "llama-3.1-8b-instant"
+    GROQ_MODEL:      str = DEFAULT_GROQ_MODEL
+
+    @field_validator("GROQ_MODEL")
+    @classmethod
+    def migrate_legacy_model(cls, model: str) -> str:
+        # Existing deployments may still set the deprecated .env.example value.
+        if model == "llama-3.1-8b-instant":
+            return DEFAULT_GROQ_MODEL
+        return model
+
     GROQ_MAX_TOKENS: int = 2048
     GROQ_TIMEOUT:    int = 30              # Seconds before giving up
 

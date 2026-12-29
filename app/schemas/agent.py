@@ -76,7 +76,7 @@ class LLMResponse(BaseModel):
     success: bool
     prompt: str
     response: Optional[str] = None      # The LLM's answer
-    model_used: str = "llama-3.1-8b-instant"
+    model_used: str
     error: Optional[str] = None
     timestamp: datetime = Field(default_factory=datetime.utcnow)
 

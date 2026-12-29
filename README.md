@@ -24,7 +24,7 @@ A production-grade multi-agent AI system that researches any topic using a
 
 | Layer | Technology |
 |---|---|
-| LLM | [Groq API](https://groq.com) (LLaMA 3) |
+| LLM | [Groq API](https://groq.com) (default `GROQ_MODEL=openai/gpt-oss-20b`) |
 | Backend | [FastAPI](https://fastapi.tiangolo.com) |
 | Search | Tavily, Wikipedia, ArXiv, DuckDuckGo |
 | Memory | JSON Store (upgradeable to MongoDB) |

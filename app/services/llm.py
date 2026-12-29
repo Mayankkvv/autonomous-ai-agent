@@ -31,13 +31,6 @@ class LLMService:
     - Can add rate limiting, caching, etc. in one place
     """
 
-    # Available Groq models — we define them as constants to avoid typos
-    MODELS = {
-        "fast":    "llama3-8b-8192",        # Fastest, lighter model (8B params)
-        "smart":   "llama3-70b-8192",       # Smarter, slower (70B params)
-        "default": "llama-3.1-8b-instant",  # Best balance for our agents
-    }
-
     def __init__(self):
         """
         Initialize the Groq client.
@@ -52,7 +45,7 @@ class LLMService:
 
         # Create the Groq client — this manages the HTTP connection pool
         self.client = Groq(api_key=settings.GROQ_API_KEY)
-        self.default_model = self.MODELS["default"]
+        self.default_model = settings.GROQ_MODEL
 
         logger.info(f"✅ LLM Service initialized | model={self.default_model}")
 
